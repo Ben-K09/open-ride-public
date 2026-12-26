@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>OPEN ROAD — World Prototype</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101820;font-family:Arial,Helvetica,sans-serif}
+#game{display:block;width:100%;height:100%;touch-action:none}
+#hud{position:fixed;inset:0;pointer-events:none;color:#fff;text-shadow:0 2px 8px #000}
+.panel{position:absolute;background:#07131dcc;border:1px solid #ffffff26;border-radius:12px;padding:10px 13px;backdrop-filter:blur(8px)}
+#brand{top:14px;left:14px;font-weight:900;letter-spacing:3px;font-size:17px}
+#region{top:58px;left:14px;font-size:12px;color:#c9e5ef}
+#speed{right:14px;top:14px;text-align:right;min-width:105px}
+#speed strong{font-size:28px;display:block;line-height:1}
+#speed small{font-size:10px;letter-spacing:2px;color:#b9d2dc}
+#help{left:14px;bottom:14px;max-width:260px;font-size:11px;line-height:1.5;color:#d7e5e9}
+#map{position:absolute;right:14px;bottom:14px;width:150px;height:115px;border-radius:10px;border:1px solid #ffffff44;background:#07131dcc}
+#toast{position:absolute;left:50%;top:18%;transform:translateX(-50%);padding:9px 15px;border-radius:20px;background:#07131ddd;font-size:12px;opacity:0;transition:opacity .3s}
+#touch{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);display:none;gap:10px;pointer-events:auto}
+#touch button{width:58px;height:58px;border:1px solid #ffffff55;border-radius:50%;background:#07131dbb;color:white;font-size:22px}
+#touch .wide{width:70px;border-radius:16px;font-size:12px}
+@media(pointer:coarse){#touch{display:flex}#help{bottom:100px;max-width:210px}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+ <div id="brand" class="panel">OPEN ROAD <span style="color:#74d6d0">/</span> WORLD TEST</div>
+ <div id="region" class="panel">LOADING WORLD…</div>
+ <div id="speed" class="panel"><strong>000</strong><small>KM/H</small></div>
+ <div id="help" class="panel">WASD / arrow keys to drive · Space to brake · R to reset<br>Explore the eight regions and follow the roads.</div>
+ <canvas id="map" width="300" height="230"></canvas>
+ <div id="toast"></div>
+</div>
+<div id="touch">
+ <button data-key="ArrowLeft">◀</button><button data-key="ArrowDown">▼</button><button data-key="ArrowUp">▲</button><button data-key="ArrowRight">▶</button><button class="wide" data-key="Space">BRAKE</button>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script>
+(() => {
+const canvas=document.getElementById('game'), regionEl=document.getElementById('region'), speedEl=document.querySelector('#speed strong'), toastEl=document.getElementById('toast');
+if(!window.THREE){regionEl.textContent='Could not load 3D engine — check your internet connection.';return;}
+const scene=new THREE.Scene(); scene.background=new THREE.Color(0x9ac7d5); scene.fog=new THREE.Fog(0x9ac7d5,260,1050);
+const camera=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.1,1800);
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true}); renderer.setPixelRatio(Math.min(devicePixelRatio,1.7)); renderer.setSize(innerWidth,innerHeight); renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+scene.add(new THREE.HemisphereLight(0xd9efff,0x526047,2.0));
+const sun=new THREE.DirectionalLight(0xffedce,2.1);sun.position.set(-180,260,120);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);scene.add(sun);
+const mat=(color,roughness=1)=>new THREE.MeshStandardMaterial({color,roughness});
+const mats={road:mat(0x30363a),line:mat(0xe7dfb5),grass:mat(0x477b4c),sand:mat(0xbda16d),snow:mat(0xd9e3e8),water:mat(0x347e9d),city:mat(0x7c8990),bridge:mat(0x69757a),tree:mat(0x245b38),trunk:mat(0x59452e)};
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(1600,1600),mats.grass);ground.rotation.x=-Math.PI/2;ground.position.y=-.7;ground.receiveShadow=true;scene.add(ground);
+const regions=[
+{name:'METRO CITY',x:-300,z:-300,color:0x687c72,desc:'Dense streets and skyline'},
+{name:'GREEN VALLEY',x:0,z:-300,color:0x477b4c,desc:'Rolling fields and quiet lanes'},
+{name:'SUNSET COAST',x:300,z:-300,color:0xc2a16c,desc:'Beaches and ocean roads'},
+{name:'ALPINE RIDGE',x:-300,z:0,color:0xa9bbc3,desc:'High passes and mountain roads'},
+{name:'LAKE DISTRICT',x:0,z:0,color:0x4f8762,desc:'Lakeside roads and forests'},
+{name:'REDSTONE DESERT',x:300,z:0,color:0xa77b4c,desc:'Canyons and long highways'},
+{name:'PINE WILDS',x:-150,z:300,color:0x326548,desc:'Deep pine forest'},
+{name:'PORT ISLAND',x:200,z:300,color:0x7d9c87,desc:'Harbour, ferry and island roads'}
+];
+function box(w,h,d,material,x,y,z){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;scene.add(m);return m;}
+function road(x1,z1,x2,z2,width=15){
+ const dx=x2-x1,dz=z2-z1,len=Math.hypot(dx,dz),m=new THREE.Mesh(new THREE.BoxGeometry(width,.12,len),mats.road);
+ m.position.set((x1+x2)/2,.02,(z1+z2)/2);m.rotation.y=Math.atan2(dx,dz);m.receiveShadow=true;scene.add(m);
+ const count=Math.floor(len/16);for(let i=0;i<count;i++){const t=(i+.5)/count;const dash=box(.35,.14,5,mats.line,x1+dx*t,.1,z1+dz*t);dash.rotation.y=Math.atan2(dx,dz);}
+}
+function roadGrid(cx,cz){for(let i=-1;i<=1;i++){road(cx-100,cz+i*48,cx+100,cz+i*48,12);road(cx+i*48,cz-100,cx+i*48,cz+100,12);}}
+function tree(x,z,s=1){box(1.2*s,5*s,1.2*s,mats.trunk,x,2.1*s,z);const crown=new THREE.Mesh(new THREE.ConeGeometry(3.1*s,8*s,7),mats.tree);crown.position.set(x,7*s,z);crown.castShadow=true;scene.add(crown);}
+function building(x,z,w,h,d){box(w,h,d,mat([0x71818a,0x9b8c79,0x687d82,0x8e989b][Math.floor(Math.random()*4)]),x,h/2,z);}
+regions.forEach((r,i)=>{
+ const patch=new THREE.Mesh(new THREE.PlaneGeometry(290,290),mat(r.color));patch.rotation.x=-Math.PI/2;patch.position.set(r.x,.0,r.z);scene.add(patch);
+ if(i===0){for(let x=r.x-95;x<r.x+100;x+=28)for(let z=r.z-95;z<r.z+100;z+=28)building(x,z,16,12+Math.random()*42,16);roadGrid(r.x,r.z);}
+ else if(i===1||i===4){for(let n=0;n<85;n++)tree(r.x+(Math.random()-.5)*260,r.z+(Math.random()-.5)*260,.55+Math.random()*.6);road(r.x-125,r.z,r.x+125,r.z,13);road(r.x,r.z-125,r.x,r.z+125,13);}
+ else if(i===2){const sea=new THREE.Mesh(new THREE.PlaneGeometry(290,100),mats.water);sea.rotation.x=-Math.PI/2;sea.position.set(r.x,r.z===-300?-.1:-.1,r.z-95);scene.add(sea);road(r.x-125,r.z+20,r.x+125,r.z+20,13);for(let n=0;n<35;n++)tree(r.x+(Math.random()-.5)*240,r.z+40+(Math.random()-.5)*110,.6);}
+ else if(i===3){for(let n=0;n<12;n++){const hill=new THREE.Mesh(new THREE.ConeGeometry(28+Math.random()*30,45+Math.random()*65,6),mats.snow);hill.position.set(r.x+(Math.random()-.5)*250,20,r.z+(Math.random()-.5)*250);scene.add(hill);}road(r.x-130,r.z+35,r.x+130,r.z-35,13);}
+ else if(i===5){for(let n=0;n<14;n++){const rock=new THREE.Mesh(new THREE.ConeGeometry(20+Math.random()*20,30+Math.random()*30,5),mat(0x986d45));rock.position.set(r.x+(Math.random()-.5)*250,12,r.z+(Math.random()-.5)*250);scene.add(rock);}road(r.x-130,r.z,r.x+130,r.z,14);}
+ else if(i===6){for(let n=0;n<150;n++)tree(r.x+(Math.random()-.5)*270,r.z+(Math.random()-.5)*270,.8+Math.random()*.7);road(r.x-130,r.z,r.x+130,r.z,13);}
+ else {for(let n=0;n<45;n++)building(r.x+(Math.random()-.5)*220,r.z+(Math.random()-.5)*220,12,5+Math.random()*18,12);road(r.x-120,r.z,r.x+120,r.z,13);}
+});
+// Regional highways, bridges and ferry crossing
+road(-300,-300,0,-300,19);road(0,-300,300,-300,19);road(-300,-300,-300,0,19);road(0,-300,0,0,19);road(300,-300,300,0,19);
+road(-300,0,0,0,19);road(0,0,300,0,19);road(-300,0,-150,300,19);road(-150,300,200,300,19);road(300,0,200,300,19);
+function bridge(x,z,len,rot=0){const b=box(18,.9,len,mats.bridge,x,.55,z);b.rotation.y=rot;for(let s of [-1,1])for(let n=-len/2;n<=len/2;n+=14)box(.7,3,.7,mat(0x89949a),x+s*9,1.7,z+n);}
+bridge(150,150,150,Math.PI/4);
+const water2=new THREE.Mesh(new THREE.PlaneGeometry(180,110),mats.water);water2.rotation.x=-Math.PI/2;water2.position.set(190,-.25,175);scene.add(water2);
+const ferry=box(28,2,52,mat(0xe5e8e6),215,.5,195);box(12,5,12,mat(0x536a78),215,4,190);
+// Car group
+const car=new THREE.Group();scene.add(car);
+const body=box(4,1.1,7,mat(0xc43d32),0,1.2,0);body.parent.remove(body);car.add(body);body.position.set(0,1.1,0);
+const cabin=new THREE.Mesh(new THREE.BoxGeometry(3.1,1.15,3.2),mat(0x253a48,.35));cabin.position.set(0,2.15,-.25);cabin.castShadow=true;car.add(cabin);
+const wheelMat=mat(0x15191c),wheels=[];
+for(const x of [-2.05,2.05])for(const z of [-2.25,2.25]){const w=new THREE.Mesh(new THREE.CylinderGeometry(.65,.65,.42,16),wheelMat);w.rotation.z=Math.PI/2;w.position.set(x,.65,z);car.add(w);wheels.push(w);}
+car.position.set(-300,0,-255);
+const keys={};let velocity=0,steer=0,heading=0;let last=performance.now();
+addEventListener('keydown',e=>{keys[e.code]=true;if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code))e.preventDefault();if(e.code==='KeyR'){car.position.set(-300,0,-255);velocity=0;heading=0;}});
+addEventListener('keyup',e=>keys[e.code]=false);
+document.querySelectorAll('#touch button').forEach(b=>{const k=b.dataset.key;b.addEventListener('pointerdown',e=>{e.preventDefault();keys[k]=true;});['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>keys[k]=false));});
+function showToast(t){toastEl.textContent=t;toastEl.style.opacity=1;clearTimeout(showToast.timer);showToast.timer=setTimeout(()=>toastEl.style.opacity=0,2200);}
+let lastRegion='';
+function updateMap(){const c=document.getElementById('map').getContext('2d');c.clearRect(0,0,300,230);c.fillStyle='#18313a';c.fillRect(0,0,300,230);c.strokeStyle='#b9d0c0';c.lineWidth=5;c.beginPath();c.moveTo(0,42);c.lineTo(300,42);c.moveTo(0,115);c.lineTo(300,115);c.moveTo(0,190);c.lineTo(300,190);c.moveTo(42,0);c.lineTo(42,230);c.moveTo(150,0);c.lineTo(150,230);c.moveTo(258,0);c.lineTo(258,230);c.stroke();c.fillStyle='#fff';c.font='10px Arial';regions.forEach((r,i)=>{const x=40+(r.x+300)/600*220,z=35+(r.z+300)/600*160;c.fillText((i+1),x-3,z+3);});const px=150+(car.position.x/800)*125,pz=115+(car.position.z/800)*95;c.fillStyle='#ff554b';c.beginPath();c.arc(px,pz,6,0,Math.PI*2);c.fill();}
+function animate(now){requestAnimationFrame(animate);const dt=Math.min((now-last)/1000,.04);last=now;
+ const forward=keys.KeyW||keys.ArrowUp,back=keys.KeyS||keys.ArrowDown,left=keys.KeyA||keys.ArrowLeft,right=keys.KeyD||keys.ArrowRight,brake=keys.Space;
+ if(forward)velocity=Math.min(velocity+25*dt,48);else if(back)velocity=Math.max(velocity-32*dt,-12);else velocity*=Math.pow(.985,dt*60);
+ if(brake)velocity*=Math.pow(.91,dt*60);
+ const turn=(left?1:0)-(right?1:0);heading+=turn*dt*(1.65*Math.min(Math.abs(velocity)/12,1.5))*(velocity>=0?1:-1);
+ car.rotation.y=heading;car.position.x+=Math.sin(heading)*velocity*dt;car.position.z+=Math.cos(heading)*velocity*dt;
+ car.position.x=THREE.MathUtils.clamp(car.position.x,-760,760);car.position.z=THREE.MathUtils.clamp(car.position.z,-650,650);
+ wheels.forEach(w=>w.rotation.x+=velocity*dt);
+ const target=new THREE.Vector3(car.position.x-Math.sin(heading)*17,10,car.position.z-Math.cos(heading)*17);
+ camera.position.lerp(target,.09);camera.lookAt(car.position.x,1.5,car.position.z);
+ const nearest=regions.reduce((a,b)=>Math.hypot(car.position.x-b.x,car.position.z-b.z)<Math.hypot(car.position.x-a.x,car.position.z-a.z)?b:a,regions[0]);
+ if(nearest.name!==lastRegion){lastRegion=nearest.name;regionEl.textContent=nearest.name+' · '+nearest.desc;showToast('Entering '+nearest.name);}
+ speedEl.textContent=String(Math.round(Math.abs(velocity)*3.6)).padStart(3,'0');
+ updateMap();renderer.render(scene,camera);
+}
+camera.position.set(-300,10,-272);requestAnimationFrame(animate);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+showToast('Welcome to OPEN ROAD — explore freely');
+})();
+</script>
+</body>
+</html>
